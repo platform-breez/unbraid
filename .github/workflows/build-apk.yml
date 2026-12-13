@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -54,3 +54,11 @@ jobs:
           name: unbraid-apk
           path: app/build/outputs/apk/foss/debug/*.apk
           if-no-files-found: error
+
+      - name: Publish test APK
+        if: github.ref_name == 'feature/bulk-app-routing'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/foss/debug/*.apk Unbraid-Test.apk
+          gh release create "bulk-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" Unbraid-Test.apk --target "$GITHUB_SHA" --title "Unbraid Test ${GITHUB_RUN_NUMBER}" --notes "Experimental bulk app routing build." --prerelease
