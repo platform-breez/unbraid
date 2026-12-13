@@ -19,7 +19,7 @@ android {
     namespace = "app.unbraid"
     compileSdk = 37
     defaultConfig {
-        applicationId = "app.unbraid"
+        applicationId = "app.unbraid.test"
         minSdk = 33
         targetSdk = 37
         versionCode = 117
@@ -54,7 +54,7 @@ android {
     // foss = GitHub, no Google Play Billing (no tip jar). Everything else is the same app.
     flavorDimensions += "store"
     productFlavors {
-        create("foss") { dimension = "store"; buildConfigField("boolean", "UPDATE_CHECK", "true"); buildConfigField("boolean", "SUPPORT_ASKS", "true") }
+        create("foss") { dimension = "store"; buildConfigField("boolean", "UPDATE_CHECK", "false"); buildConfigField("boolean", "SUPPORT_ASKS", "false") }
         create("play") { dimension = "store"; buildConfigField("boolean", "UPDATE_CHECK", "false"); buildConfigField("boolean", "SUPPORT_ASKS", "false") }
     }
     packaging {
