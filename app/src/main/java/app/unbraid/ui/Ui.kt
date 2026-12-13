@@ -1506,6 +1506,32 @@ class Ui(app: Application, state: androidx.lifecycle.SavedStateHandle) : Android
         saveAppChoice(d, pkg, identity, change)
     }
 
+    /** Apply one route to the selected installed apps in a single guarded edit. */
+    internal fun assignApps(selected: List<AppInfo>, routeId: String?, profileName: String?) {
+        if (selected.isEmpty() || profileName != appProfile()) return
+        if (routeId != null && selected.any { setup.value.route(routeId)?.socks5?.packageName == it.pkg }) {
+            notice.value = "The proxy app needs its own unfiltered Direct route."
+            return
+        }
+        val choices = selected.distinctBy { it.pkg }.map { a ->
+            a.pkg to (if (routeId == BLOCK) null else currentChoice(a.pkg, a.identity?.current) ?: return)
+        }
+        val d = draft
+        val valid = {
+            profileName == appProfile() && choices.all { (pkg, identity) ->
+                identity == null || currentChoice(pkg, identity.current) != null
+            }
+        }
+        val change = { s: Setup ->
+            if (routeId != null && routeId != DIRECT && routeId != BLOCK && s.route(routeId) == null) s
+            else if (choices.any { (pkg, _) -> routeId != null && s.route(routeId)?.socks5?.packageName == pkg }) s
+            else choices.fold(s) { next, (pkg, identity) ->
+                next.chooseAppRoute(d, pkg, routeId, identity)
+            }.let { if (strands(s, it)) s else it }
+        }
+        if (d != null) store.edit(change) else guarded(stillValid = valid, f = change)
+    }
+
     private fun saveAppChoice(d: String?, pkg: String, identity: AppIdentity?, choice: (Setup) -> Setup) {
         // Checked as it is saved: a connection-limit question may be answered later.
         val change = { s: Setup -> choice(s).let { if (strands(s, it)) s else it } }
