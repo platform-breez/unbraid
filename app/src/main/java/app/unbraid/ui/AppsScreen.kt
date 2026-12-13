@@ -3,6 +3,8 @@
 package app.unbraid.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.animation.shrinkVertically
@@ -177,6 +179,10 @@ fun AppsScreen(ui: Ui, disclose: () -> Unit, openPicker: (String) -> Unit) {
     var siteQ by rememberSaveable { mutableStateOf("") }
     var siteFilter by rememberSaveable(viewing) { mutableStateOf<String?>(null) }
     var addSite by rememberSaveable { mutableStateOf(false) }
+    var selecting by remember(viewing) { mutableStateOf(false) }
+    var selected by remember(viewing) { mutableStateOf(setOf<String>()) }
+    fun toggleSelected(pkg: String) { selected = if (pkg in selected) selected - pkg else selected + pkg }
+    fun stopSelecting() { selecting = false; selected = emptySet() }
     var open by rememberSaveable(viewing) { mutableStateOf<String?>(null) }
     // The exit the open app had when it was opened: it keeps its place (and filter) until closed, then regroups.
     var openedAs by rememberSaveable(viewing) { mutableStateOf<String?>(null) }
@@ -239,7 +245,7 @@ fun AppsScreen(ui: Ui, disclose: () -> Unit, openPicker: (String) -> Unit) {
                 if (setup.defaultRoute.isNotEmpty()) Secondary("Use $viewing", { switchTo(viewing.orEmpty()) })
             }
         }
-        AppsOrSites(sites) { sites = it }
+        AppsOrSites(sites) { sites = it; stopSelecting() }
         if (sites) SearchField(siteQ, { siteQ = it }, "Search websites") else SearchField(q, { q = it }, "Search apps")
     }
     val listControls = @Composable {
@@ -263,6 +269,17 @@ fun AppsScreen(ui: Ui, disclose: () -> Unit, openPicker: (String) -> Unit) {
             FilterChip("Direct", Ink.direct, chosen == DIRECT, direct = true) { choose(DIRECT) }
             FilterChip("Block", Ink.bad, chosen == BLOCK) { choose(BLOCK) }
         }
+        if (!sites && disclosed) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = Gutter), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!selecting) Secondary("Select apps", { selecting = true; open = null; openedAs = null })
+                else {
+                    Text("${selected.size} selected", style = Type.caption, color = Ink.text, modifier = Modifier.weight(1f))
+                    Secondary("Select all", { selected = selected + shown.map { it.pkg } })
+                    Secondary("Clear", { selected = emptySet() })
+                    Secondary("Cancel", { stopSelecting() })
+                }
+            }
+        }
         // Keep the visibility control separate from the route filters.
         if (!sites && disclosed) systemLine(system, showSystem)?.let { (text, action) ->
             Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = Gutter), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -280,7 +297,7 @@ fun AppsScreen(ui: Ui, disclose: () -> Unit, openPicker: (String) -> Unit) {
         overline = if (disclosed) "${apps.size} installed" else "", title = "Apps", sub = listOfNotNull("$routed routed · $direct direct".takeIf { disclosed }, "$blocked blocked".takeIf { disclosed && blocked > 0 }, setup.sites.size.takeIf { it > 0 }?.let { if (it == 1) "1 website" else "$it websites" }).joinToString(" · "),
         search = searchControls.takeUnless { scrollControls },
         // Websites are added from the bar under their list, where Profiles has Add profile.
-        bottom = if (!sites) null else { { AddSiteBar(siteRoom(setup)) { addSite = true } } },
+        bottom = if (sites) { { AddSiteBar(siteRoom(setup)) { addSite = true } } } else null,
         belowSearch = {
             // A switch the engine refused is the whole setup's, not this list's: said over the list, as Routes says it, with
             // Try again — never as a row of it, where scrolling down and tapping Use would leave the news above the screen.
@@ -317,14 +334,30 @@ fun AppsScreen(ui: Ui, disclose: () -> Unit, openPicker: (String) -> Unit) {
                 action?.let { Secondary(it, { if (hidden > 0) showSystem = true else filter = null }) }
             }
         }
+        if (selecting && selected.isNotEmpty()) item("bulk-routes") {
+            val targets = apps.filter { it.pkg in selected }
+            val d = setup.route(setup.defaultRoute)
+            val tiles = listOfNotNull(
+                Tile(FOLLOW, "Follow default", Icons.layers, d?.let { Ink.route(it.hue) } ?: Ink.direct, tinted = false, sub = followSub(setup)).takeIf { setup.defaultRoute.isNotEmpty() },
+            ) + routeTiles(setup, offered.filter { r -> targets.none { it.pkg == r.socks5?.packageName } })
+            Column(Modifier.padding(horizontal = 12.dp)) {
+                Text("Assign route to selected apps", style = Type.sub, color = Ink.text)
+                RouteTiles(tiles, "", null) { id ->
+                    ui.assignApps(targets, if (id == FOLLOW) null else id, routes.profileName)
+                    stopSelecting()
+                }
+            }
+        }
         itemsIndexed(shown, key = { _, a -> a.pkg }) { i, a ->
             // Regrouping slides rows to their new place instead of jumping.
             Box(Modifier.animateItem(fadeInSpec = null, placementSpec = motion.defaultSpatialSpec(), fadeOutSpec = null).then(if (i == 0) tourAnchor(TourStop.AppsList) else Modifier)) {
                 Rise("apps", i, reveal) {
-                    AppRow(ui, a, routes, offered, byUid[a.uid].orEmpty().filter { it.pkg != a.pkg }, expanded = open == a.pkg, onToggle = {
+                    AppRow(ui, a, routes, offered, byUid[a.uid].orEmpty().filter { it.pkg != a.pkg }, expanded = !selecting && open == a.pkg, onToggle = {
+                        if (selecting) toggleSelected(a.pkg) else {
                         if (open == a.pkg) { if (openedAs != setup.routeOf(a.pkg)) land = a.pkg; open = null; openedAs = null }
                         else { open = a.pkg; openedAs = setup.routeOf(a.pkg) }
-                    }, openPicker, draft = viewing != null && viewing != setup.profile, lockdown = lockdown)
+                        }
+                    }, openPicker, draft = viewing != null && viewing != setup.profile, lockdown = lockdown, selecting = selecting, selected = a.pkg in selected, onLongPress = { if (!selecting) { selecting = true; open = null; openedAs = null; selected = setOf(a.pkg) } else toggleSelected(a.pkg) })
                 }
             }
         }
@@ -360,7 +393,7 @@ private fun FilterChip(label: String, dot: Color?, on: Boolean, direct: Boolean 
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AppRow(ui: Ui, a: AppInfo, routes: AppRoutes, offered: List<app.unbraid.data.Route>, kin: List<AppInfo>, expanded: Boolean, onToggle: () -> Unit, openPicker: (String) -> Unit, draft: Boolean = false, lockdown: Boolean = false) {
+private fun AppRow(ui: Ui, a: AppInfo, routes: AppRoutes, offered: List<app.unbraid.data.Route>, kin: List<AppInfo>, expanded: Boolean, onToggle: () -> Unit, openPicker: (String) -> Unit, draft: Boolean = false, lockdown: Boolean = false, selecting: Boolean = false, selected: Boolean = false, onLongPress: () -> Unit = {}) {
     val haptic = LocalHapticFeedback.current
     val setup = routes.effective
     val held = routes.held(a.pkg)
@@ -373,10 +406,11 @@ private fun AppRow(ui: Ui, a: AppInfo, routes: AppRoutes, offered: List<app.unbr
     val state = if (held) "Blocked until you choose a route for this app" else routeState(setup, a.pkg)
     Column(Modifier.padding(horizontal = 8.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(ground)) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 60.dp).tap(onToggle, if (expanded) "Close" else "Choose a route")
+            Modifier.fillMaxWidth().heightIn(min = 60.dp).combinedClickable(onClickLabel = if (selecting) "Select app" else if (expanded) "Close" else "Choose a route", onLongClickLabel = "Select apps", onLongClick = onLongPress, onClick = onToggle)
                 .semantics { stateDescription = state + if (expanded) ", open" else "" }.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            if (selecting) Checkbox(checked = selected, onCheckedChange = null)
             AppIcon(ui, a.pkg, a.label)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(a.label, style = Type.body, color = Ink.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
