@@ -27,8 +27,7 @@ jobs:
           go-version: '1.26.x'
           cache: false
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+
 
       - name: Install SDK and NDK
         run: |
