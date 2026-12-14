@@ -27,6 +27,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.Animatable
@@ -488,9 +489,9 @@ fun RoutesScreen(ui: Ui, connect: () -> Unit, leakSetup: () -> Unit, quiet: Bool
         if (support && onTop && visit == 0) { visit = 1; withContext(Dispatchers.IO) { Unbraid.nudge { Nudges.shown(it, System.currentTimeMillis()) } } }
     }
 
-    // A connect the service hasn't taken up yet counts as on, so a second tap offers to stop instead of connecting again.
+    // A pending connect counts as on so a second tap cancels it.
     val asked by UnbraidVpn.asked.collectAsStateWithLifecycle()
-    val power = { if (vpnOn(vpn.phase, asked)) sheet = "power" else connect() }
+    val power = { if (vpnOn(vpn.phase, asked)) { if (vpn.alwaysOn) sheet = "power" else ui.disconnect() } else connect() }
     OnReselect(Tab.Routes) { if (managing) managing = false else scroll.animateScrollToItem(0) }
     BackHandler(managing) { managing = false }
     if (managing) {
@@ -512,17 +513,17 @@ fun RoutesScreen(ui: Ui, connect: () -> Unit, leakSetup: () -> Unit, quiet: Bool
                     Phase.On -> when {
                         failedMullvad.isNotEmpty() -> if (failedMullvad.size == 1) "A Mullvad route isn't answering" else "Mullvad routes aren't answering"
                         pendingMullvad.isNotEmpty() -> "Changing Mullvad location…"
-                        else -> "Tap to pause or disconnect"
+                        else -> if (vpn.alwaysOn) "Tap for VPN options" else "Tap to disconnect · hold to pause"
                     }
                     Phase.Paused -> if (vpn.lockdown) "Apps are offline (Block connections without VPN) · tap to resume" else "Apps skip the VPN · tap to resume"
                     Phase.Connecting -> "Setting up your routes"
                     Phase.Off -> "Tap to connect"
                 },
-                // Connected: offer pause or disconnect. Paused or off: one tap connects. The status text says "tap to …",
+                // Connected: tap to disconnect, hold the power button for pause options. Paused or off: tap to connect.
                 // so tapping it does the same as the button.
-                action = { PowerButton(vpn, busy = switching != null) { power() } },
+                action = { PowerButton(vpn, busy = switching != null, onLongClick = if (vpnOn(vpn.phase, asked)) ({ sheet = "power" }) else null) { power() } },
                 onHeader = { power() },
-                headerLabel = when (vpn.phase) { Phase.On, Phase.Connecting -> "Pause or disconnect"; Phase.Paused -> "Resume"; Phase.Off -> "Connect" },
+                headerLabel = when (vpn.phase) { Phase.On, Phase.Connecting -> if (vpn.alwaysOn) "Pause or disconnect" else "Disconnect"; Phase.Paused -> "Resume"; Phase.Off -> "Connect" },
             ) {
                 if (news) item(key = "update") {
                     val release = updates.latest!!
@@ -905,7 +906,7 @@ private fun stateColor(phase: Phase) = when (phase) { Phase.On -> Ink.good; Phas
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun PowerButton(vpn: VpnState, busy: Boolean = false, onClick: () -> Unit) {
+private fun PowerButton(vpn: VpnState, busy: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     // A profile switch reconnects every app: the button shows it as it shows a connect.
     val phase = if (busy && vpn.phase == Phase.On) Phase.Connecting else vpn.phase
     val haptic = LocalHapticFeedback.current
@@ -940,7 +941,7 @@ private fun PowerButton(vpn: VpnState, busy: Boolean = false, onClick: () -> Uni
         Modifier.size(104.dp).then(tourAnchor(TourStop.Power)).graphicsLayer { scaleX = scale; scaleY = scale }
             // The header carries the status and the same action for TalkBack ([Screen] onHeader): one focus stop, not two.
             .semantics { hideFromAccessibility() }
-            .clickable(source, ripple(bounded = false, radius = 52.dp), role = Role.Button, onClick = onClick), // Confirm comes when protection is up
+            .combinedClickable(interactionSource = source, indication = ripple(bounded = false, radius = 52.dp), role = Role.Button, onLongClick = onLongClick, onClick = onClick), // Confirm comes when protection is up
         contentAlignment = Alignment.Center,
     ) {
         if (phase == Phase.Paused && vpn.pausedUntil > 0) {
